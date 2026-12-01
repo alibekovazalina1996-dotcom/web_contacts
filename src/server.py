@@ -1,49 +1,79 @@
-from http.server import HTTPServer, BaseHTTPRequestHandler
-import os
+import socket
+from pathlib import Path
+
+TEMPLATES_DIR = Path(__file__).parent.parent / "templates"
+
+ROUTES = {
+    "/": "index.html",
+    "/catalog": "catalog.html",
+    "/category": "category.html",
+    "/contacts": "contacts.html",
+}
 
 
-class SimpleHTTPRequestHandler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        """Обрабатывает GET-запросы."""
-        if self.path == "/":
-            self.path = "/contacts.html"
+def read_template(file_name):
+    file_path = TEMPLATES_DIR / file_name
+    if not file_path.exists():
+        return None
+    with open(file_path, "r", encoding="utf-8") as f:
+        return f.read()
 
+
+def make_response(status, body, content_type="text/html; charset=utf-8"):
+    body_bytes = body.encode("utf-8")
+    headers = (
+        f"HTTP/1.1 {status}\r\n"
+        f"Content-Type: {content_type}\r\n"
+        f"Content-Length: {len(body_bytes)}\r\n"
+        f"Connection: close\r\n"
+        f"\r\n"
+    )
+    return headers.encode("utf-8") + body_bytes
+
+
+def handle_request(request_data):
+    try:
+        request_line = request_data.split("\r\n")[0]
+        method, path, _ = request_line.split()
+    except ValueError:
+        return make_response("400 Bad Request", "<h1>400 Bad Request</h1>")
+
+    path = path.split("?")[0]
+
+    if method == "GET":
+        file_name = ROUTES.get(path)
+        if file_name:
+            content = read_template(file_name)
+            if content is not None:
+                return make_response("200 OK", content)
+        return make_response("404 Not Found", "<h1>404 Not Found</h1>")
+
+    elif method == "POST":
+        parts = request_data.split("\r\n\r\n", 1)
+        body = parts[1] if len(parts) > 1 else ""
+        print("POST data:", body)
+        return make_response("200 OK", "<h1>POST received</h1>")
+
+    return make_response("405 Method Not Allowed", "<h1>405 Method Not Allowed</h1>")
+
+
+def run_server():
+    server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server_socket.bind(("localhost", 8000))
+    server_socket.listen(5)
+    print("Server started on http://localhost:8000")
+
+    while True:
+        client_socket, _ = server_socket.accept()
         try:
-            # Читаем HTML-файл
-            with open("templates" + self.path, "r", encoding="utf-8") as file:
-                content = file.read()
-
-            # Отправляем ответ
-            self.send_response(200)
-            self.send_header("Content-type", "text/html")
-            self.end_headers()
-            self.wfile.write(content.encode("utf-8"))
-
-        except FileNotFoundError:
-            # Если файл не найден — 404
-            self.send_response(404)
-            self.send_header("Content-type", "text/html")
-            self.end_headers()
-            self.wfile.write("<h1>404 - Страница не найдена</h1>".encode("utf-8"))
-
-    def do_POST(self):
-        """Обрабатывает POST-запросы (дополнительное задание)."""
-        content_length = int(self.headers.get("Content-Length", 0))
-        post_data = self.rfile.read(content_length).decode("utf-8")
-        print("Получены данные:", post_data)
-
-        self.send_response(200)
-        self.send_header("Content-type", "text/html")
-        self.end_headers()
-        self.wfile.write("<h1>Данные получены!</h1>".encode("utf-8"))
-
-
-def run(server_class=HTTPServer, handler_class=SimpleHTTPRequestHandler, port=8000):
-    server_address = ("", port)
-    httpd = server_class(server_address, handler_class)
-    print(f"Сервер запущен на http://localhost:{port}")
-    httpd.serve_forever()
+            request_data = client_socket.recv(4096).decode("utf-8", errors="ignore")
+            if request_data:
+                response = handle_request(request_data)
+                client_socket.sendall(response)
+        finally:
+            client_socket.close()
 
 
 if __name__ == "__main__":
-    run()
+    run_server()
